@@ -30,12 +30,47 @@ import type { WrappedCanvas } from "mediabunny";
  * rescue verdict and the caller falls back to the <video> element:
  * - 'undecodable': no track WebCodecs (+ our extensions) can decode — the
  *   platform media stack may still manage it.
+ * - 'audio-undecodable': the video decodes but the audio track doesn't, so
+ *   the engine could only play it SILENTLY — while the element says it can
+ *   play the file, audio included. (Issue #52: on macOS, AAC .mp4/.mov
+ *   played muted — mediabunny needs WebCodecs AudioDecoder for AAC, which
+ *   that WKWebView evidently lacked or refused, while H.264 decoded fine.)
  * - 'hdr': decodable, but the 2D canvas is SDR; the element tone-maps HDR
  *   properly, so it gives the better picture.
  * - 'error': the file couldn't be read/parsed at all.
  */
 export interface EngineRescue {
-  rescue: "undecodable" | "hdr" | "error";
+  rescue: "undecodable" | "audio-undecodable" | "hdr" | "error";
+}
+
+/** Routing verdict from track presence/decodability; `null` = the engine
+ *  takes the file. A file with NO audio track is fine on the engine (silent
+ *  by nature). One whose audio exists but won't decode goes to the element
+ *  only when the element claims it can play it — otherwise silent video on
+ *  the engine beats a player that can't open the file at all. Pure —
+ *  unit-tested. */
+export function routeTracks(t: {
+  hasVideo: boolean;
+  videoDecodable: boolean;
+  hasAudio: boolean;
+  audioDecodable: boolean;
+  elementCanPlay: boolean;
+}): EngineRescue["rescue"] | null {
+  const video = t.hasVideo && t.videoDecodable;
+  const audio = t.hasAudio && t.audioDecodable;
+  if (!video && !audio) return "undecodable";
+  if (t.hasAudio && !t.audioDecodable && t.elementCanPlay) return "audio-undecodable";
+  return null;
+}
+
+/** Whether the <video> element claims it can play `mime` (full type with
+ *  codecs). canPlayType is a hint, not a guarantee — "maybe" counts. */
+function elementCanPlayMime(mime: string): boolean {
+  try {
+    return document.createElement("video").canPlayType(mime) !== "";
+  } catch {
+    return false;
+  }
 }
 
 export function isRescue(result: MediabunnyPlayer | EngineRescue): result is EngineRescue {
@@ -87,16 +122,29 @@ export async function createMediabunnyPlayer(opts: {
 
     let videoTrack = await input.getPrimaryVideoTrack();
     let audioTrack = await input.getPrimaryAudioTrack();
-    if (videoTrack && !(await videoTrack.canDecode())) videoTrack = null;
-    if (audioTrack && !(await audioTrack.canDecode())) audioTrack = null;
-    if (!videoTrack && !audioTrack) {
-      input.dispose();
-      return { rescue: "undecodable" };
-    }
-    if (videoTrack && (await videoTrack.hasHighDynamicRange())) {
+    const videoDecodable = videoTrack != null && (await videoTrack.canDecode());
+    const audioDecodable = audioTrack != null && (await audioTrack.canDecode());
+    // HDR wins over the audio verdict: both route to the element, but 'hdr'
+    // is the more useful explanation for the badge.
+    if (videoDecodable && (await videoTrack!.hasHighDynamicRange())) {
       input.dispose();
       return { rescue: "hdr" };
     }
+    const route = routeTracks({
+      hasVideo: videoTrack != null,
+      videoDecodable,
+      hasAudio: audioTrack != null,
+      audioDecodable,
+      // Only consulted for the undecodable-audio case — skip the MIME read otherwise.
+      elementCanPlay: audioTrack != null && !audioDecodable
+        && elementCanPlayMime(await input.getMimeType().catch(() => "")),
+    });
+    if (route) {
+      input.dispose();
+      return { rescue: route };
+    }
+    if (!videoDecodable) videoTrack = null;
+    if (!audioDecodable) audioTrack = null; // no element fallback — play silent
 
     const startTs = Math.max(await input.getFirstTimestamp(), 0);
     const nativeEnd = await input.computeDuration(undefined, { skipLiveWait: true });

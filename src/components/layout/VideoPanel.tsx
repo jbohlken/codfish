@@ -39,6 +39,8 @@ function rescueTooltip(reason: string | undefined): string {
       return `HDR video — using the system player for correct color. ${LIMITS}`;
     case "undecodable":
       return `This file's codec isn't supported by the built-in engine. Using the system player. ${LIMITS}`;
+    case "audio-undecodable":
+      return `This file's audio codec isn't supported by the built-in engine. Using the system player so it plays with sound. ${LIMITS}`;
     case "forced":
       return "System player forced via the codfish:playerEngine setting.";
     default:
