@@ -484,7 +484,7 @@ dependencies = [
 
 [[package]]
 name = "codfish"
-version = "0.7.0-beta.3"
+version = "0.7.0-beta.4"
 dependencies = [
  "chrono",
  "futures-util",
