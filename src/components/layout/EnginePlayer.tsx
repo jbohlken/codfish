@@ -5,6 +5,7 @@
 // write-through drift check), follows isPlaying, and applies external seeks
 // while paused. Downstream code can't tell which engine is underneath.
 import { useEffect, useRef } from "preact/hooks";
+import { invoke } from "@tauri-apps/api/core";
 import { playbackTime, isPlaying, timelineFps, frameStepTick, scrubbing, scrubAudio, effectiveVolume } from "../../store/app";
 import { createMediabunnyPlayer, isRescue, type MediabunnyPlayer, type EngineRescue } from "../../lib/mediabunnyPlayer";
 import { isAudioPath } from "../../lib/mediaExts";
@@ -37,14 +38,19 @@ export function EnginePlayer({ media, onRescue }: {
         isPlaying.value = false;
       },
     }).then((player) => {
+      // Which engine plays the clip is otherwise invisible in user logs (#52).
+      const log = (m: string) => invoke("frontend_log", { message: `[player] ${m}` }).catch(() => {});
       if (isRescue(player)) {
-        if (!stale) onRescue(player.rescue);
+        if (stale) return;
+        void log(`rescue=${player.rescue} → element path=${media.path}`);
+        onRescue(player.rescue);
         return;
       }
       if (stale) {
         player.dispose();
         return;
       }
+      void log(`engine video=${player.hasVideo} audio=${player.hasAudio} path=${media.path}`);
       playerRef.current = player;
       player.setVolume(effectiveVolume.peek()); // creation is async — apply current volume
       // Restore the clip-view playhead, then honor play state (mirrors the
